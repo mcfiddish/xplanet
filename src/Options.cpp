@@ -1,3 +1,5 @@
+#include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +35,7 @@ extern "C" {
 #include "Options.h"
 #include "parseColor.h"
 #include "PlanetProperties.h"
+#include "SceneValidation.h"
 
 #include "libannotate/libannotate.h"
 #include "libplanet/Planet.h"
@@ -40,6 +43,14 @@ extern "C" {
 
 extern void
 printVersion();
+
+static size_t
+outputSuffix(const string &name)
+{
+    const size_t base = name.rfind('/') + 1;
+    const size_t dot = name.rfind('.');
+    return dot != string::npos && dot > base ? dot : string::npos;
+}
 
 Options* Options::instance_ = NULL;
 
@@ -189,9 +200,47 @@ Options::Options() :
     srandom((unsigned int) tv_sec);
 }
 
+// In validation mode, reject inputs the legacy scanner would otherwise
+// ignore or partially parse. Rendering intentionally keeps its existing parser.
+static bool validSceneNumber(int option, const char *text)
+{
+    char *end = NULL;
+    errno = 0;
+    switch (option)
+    {
+    case ARC_SPACING: case BASEMAG: case FOV: case GRS_LON:
+    case LATITUDE: case LOCALTIME: case LOGMAGSTEP: case LONGITUDE:
+    case PROJECTIONPARAMETER: case RADIUS: case RANGE: case ROTATE:
+    case STARFREQ: case TIMEWARP:
+        if (!std::isfinite(strtod(text, &end))) return false;
+        break;
+    case FONTSIZE: case NUM_TIMES: case OUTPUT_START_INDEX: case QUALITY:
+    case THICKNESS: case VERBOSITY: case WAIT:
+    {
+        const long number = strtol(text, &end, 10);
+        if (number < INT_MIN || number > INT_MAX) return false;
+        if ((option == FONTSIZE || option == THICKNESS) && number < 1) return false;
+        break;
+    }
+    case HIBERNATE: case IDLEWAIT: case XWINID:
+    {
+        const char *number = text + strspn(text, " \t\n\r\f\v");
+        if (*number == '-') return false;
+        const bool hex = option == XWINID && text[0] == '0'
+            && (text[1] == 'x' || text[1] == 'X');
+        strtoul(text, &end, hex ? 16 : 10);
+        break;
+    }
+    default:
+        return true;
+    }
+    return errno == 0 && end != text && end[strspn(end, " \t\n\r\f\v")] == '\0';
+}
+
 void
 Options::parseArgs(int argc, char **argv)
 {
+    constexpr int validateSelector = 10000;
     static struct option long_options[] =
         {
             {"arc_file",       required_argument, NULL, ARC_FILE},
@@ -212,6 +261,7 @@ Options::parseArgs(int argc, char **argv)
             {"fontsize",       required_argument, NULL, FONTSIZE},
             {"fork",           no_argument,       NULL, FORK},
             {"fov",            required_argument, NULL, FOV},
+            {"help",           no_argument,       NULL, HELP},
             {"geometry",       required_argument, NULL, GEOMETRY},
             {"glare",          required_argument, NULL, GLARE},
             {"gmtlabel",       no_argument,       NULL, UTCLABEL},
@@ -266,6 +316,7 @@ Options::parseArgs(int argc, char **argv)
             {"transparency",   no_argument,       NULL, TRANSPARENT},
             {"transpng",       required_argument, NULL, TRANSPNG},
             {"utclabel",       no_argument,       NULL, UTCLABEL},
+            {"validate",       no_argument,       NULL, validateSelector},
             {"verbosity",      required_argument, NULL, VERBOSITY},
             {"version",        no_argument,       NULL, VERSIONNUMBER},
             {"vroot",          no_argument,       NULL, VROOT},
@@ -285,6 +336,11 @@ Options::parseArgs(int argc, char **argv)
     while((this_option = getopt_long_only(argc, argv, "+", long_options, 
                                           &option_index)) >= 0)
     {
+        if (SceneValidation::active() && optarg != NULL
+            && !validSceneNumber(this_option, optarg))
+            xpExit(string("Invalid numeric value for -") + long_options[option_index].name + ".\n",
+                   __FILE__, __LINE__);
+
         switch (this_option)
         {
         case ARC_FILE:
@@ -312,6 +368,8 @@ Options::parseArgs(int argc, char **argv)
             int x, y;
             int mask = XParseGeometry(optarg, &x, &y, &w, &h);
             centerSelected_ = ((mask & XValue) && (mask & YValue));
+            if (!centerSelected_)
+                xpExit("Invalid -center; use +x+y.\n", __FILE__, __LINE__);
             centerX_ = x;
             centerY_ = y;
         }
@@ -323,25 +381,11 @@ Options::parseArgs(int argc, char **argv)
             configFile_ = optarg;
             break;
         case DATE:
-        {
-            long int yyyymmdd, hhmmss;
-            sscanf(optarg, "%ld.%ld", &yyyymmdd, &hhmmss);
-            int yyyymm = yyyymmdd / 100;
-            int year = yyyymm/100;
-            int month = abs(yyyymm - year * 100);
-            int day = abs((int) yyyymmdd - yyyymm * 100);
-
-            int hhmm = hhmmss / 100;
-            int hour = hhmm / 100;
-            int min = hhmm - hour * 100;
-            int sec = hhmmss - hhmm * 100;
-
-            julianDay_ = toJulian(year, month, day, hour, min, sec);
+            if (!parseRenderDate(optarg, julianDay_))
+                xpExit("Invalid -date; use YYYYMMDD[.HHMMSS] in UTC.\n", __FILE__, __LINE__);
             tv_sec = get_tv_sec(julianDay_);
-
             useCurrentTime_ = false;
-        }
-        break;
+            break;
         case DATE_FORMAT:
             dateFormat_ = optarg;
             break;
@@ -404,13 +448,17 @@ Options::parseArgs(int argc, char **argv)
                                            &width, &height);
             geometrySelected_ = ((geometryMask_ & WidthValue) 
                                  && (geometryMask_ & HeightValue));
+            if (SceneValidation::active() && (!geometrySelected_ || width == 0 || height == 0
+                                              || width > INT_MAX || height > INT_MAX))
+                xpExit("Invalid -geometry; supply positive WIDTHxHEIGHT.\n", __FILE__, __LINE__);
         }
         break;
         case GLARE:
         { 
             double g;
-            sscanf(optarg, "%lf", &g);
-            if (g >= 0) glare_ = g;
+            if (sscanf(optarg, "%lf", &g) != 1 || !std::isfinite(g) || g < 0)
+                xpExit("Invalid -glare; expected a nonnegative number.\n", __FILE__, __LINE__);
+            glare_ = g;
         }
         break;
         case GRS_LON:
@@ -430,10 +478,17 @@ Options::parseArgs(int argc, char **argv)
             interpolateOriginFile_ = true;
             break;
         case JDATE:
-            sscanf(optarg, "%lf", &julianDay_);
+        {
+            char *end;
+            julianDay_ = strtod(optarg, &end);
+            if (end == optarg || *end != '\0' || !std::isfinite(julianDay_)
+                || fabs(julianDay_) > 1e7)
+                xpExit("Invalid -jdate; expected a supported Julian day number.\n",
+                       __FILE__, __LINE__);
             tv_sec = get_tv_sec(julianDay_);
             useCurrentTime_ = false;
-            break;
+        }
+        break;
         case JPL_FILE:
             jplFile_ = optarg;
             break;
@@ -622,15 +677,17 @@ Options::parseArgs(int argc, char **argv)
             // fall through to OUTPUT block
         case OUTPUT:
             outputBase_ = optarg;
-            if (outputBase_.find('.') == string::npos)
+            if (outputBase_.empty() || outputBase_[outputBase_.size() - 1] == '/')
+                xpExit("Expected an image filename for -output.\n", __FILE__, __LINE__);
+            if (outputSuffix(outputBase_) == string::npos)
             {
-                outputExt_ = defaultMapExt;
+                outputExt_ = transpng_ ? ".png" : defaultMapExt;
             }
             else
             {
-                outputExt_.assign(outputBase_, outputBase_.rfind('.'), 
+                outputExt_.assign(outputBase_, outputSuffix(outputBase_),
                                   outputBase_.size());
-                outputBase_.assign(outputBase_, 0, outputBase_.rfind('.'));
+                outputBase_.assign(outputBase_, 0, outputSuffix(outputBase_));
             }
 
             displayMode_ = OUTPUT;
@@ -639,11 +696,13 @@ Options::parseArgs(int argc, char **argv)
         case OUTPUT_MAP_RECT:
         {
             string base = optarg;
+            if (base.empty() || base[base.size() - 1] == '/')
+                xpExit("Expected an image filename for -output_map.\n", __FILE__, __LINE__);
             string ext = defaultMapExt;
-            if (base.find('.') != string::npos)
+            if (outputSuffix(base) != string::npos)
             {
-                ext.assign(base, base.rfind('.'), base.size());
-                base.assign(base, 0, base.rfind('.'));
+                ext.assign(base, outputSuffix(base), base.size());
+                base.assign(base, 0, outputSuffix(base));
             }
             outputMapRect_ = base + ext;
         }
@@ -892,15 +951,9 @@ Options::parseArgs(int argc, char **argv)
             break;
         case THICKNESS:
         {
-            int thickness;
-            sscanf(optarg, "%d", &thickness);
-            if (thickness > 0)
+            if (!readArcThickness(optarg, arcThickness_))
             {
-                arcThickness_ = thickness;
-            }
-            else
-            {
-                xpWarn("thickness must be positive.\n", 
+                xpWarn("thickness must be a positive integer.\n",
                        __FILE__, __LINE__);
             }
         }
@@ -923,8 +976,14 @@ Options::parseArgs(int argc, char **argv)
         case VERBOSITY:
             sscanf(optarg, "%d", &verbosity_);
             break;
+        case validateSelector:
+            xpExit("-validate must appear before the scene options.\n", __FILE__, __LINE__);
+            break;
         case VERSIONNUMBER:
+            if (SceneValidation::active())
+                xpExit("-version cannot be combined with -validate.\n", __FILE__, __LINE__);
             printVersion();
+            cout << "TLE catalog IDs: Alpha-5" << endl;
             exit(EXIT_SUCCESS);
             break;
         case VROOT:
@@ -955,12 +1014,13 @@ Options::parseArgs(int argc, char **argv)
         }
         break;
         case XYZFILE:
+            xpExit("-XYZ_file is unavailable; use -origin_file for observer paths.\n",
+                   __FILE__, __LINE__);
+            break;
+        case HELP:
         {
-            XYZFile_ = optarg;
-        }
-        default:
-        case UNKNOWN:
-        {
+            if (SceneValidation::active())
+                xpExit("-help cannot be combined with -validate.\n", __FILE__, __LINE__);
             cout << "Valid options to Xplanet are:\n";
             unsigned int i = 0;
             while (1)
@@ -974,7 +1034,23 @@ Options::parseArgs(int argc, char **argv)
             exit(EXIT_SUCCESS);
         }
         break;
+        default:
+        case UNKNOWN:
+            if (SceneValidation::active() && optind > 0 && optind <= argc)
+                xpExit(string("Invalid option or missing argument: ") + argv[optind - 1] + ". See -help.\n",
+                       __FILE__, __LINE__);
+            xpExit("Invalid option or missing argument. See -help.\n", __FILE__, __LINE__);
+            break;
         }
+    }
+
+    if (transpng_)
+    {
+        string extension = outputExt_;
+        for (size_t i = 0; i < extension.size(); ++i)
+            extension[i] = static_cast<char>(tolower(static_cast<unsigned char>(extension[i])));
+        if (extension != ".png")
+            xpExit("-transpng requires a PNG output filename.\n", __FILE__, __LINE__);
     }
 
     if (optind < argc)

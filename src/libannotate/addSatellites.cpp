@@ -13,9 +13,12 @@ using namespace std;
 #include "findFile.h"
 #include "keywords.h"
 #include "Options.h"
+#include "OrbitMath.h"
 #include "parse.h"
 #include "PlanetProperties.h"
+#include "Omm.h"
 #include "Satellite.h"
+#include "SceneValidation.h"
 #include "sphericalToPixel.h"
 #include "View.h"
 #include "xpUtil.h"
@@ -61,8 +64,7 @@ calculateSatellitePosition(time_t tv_sec, const int id,
         if (id == satelliteVector[i].getID())
         {
             satelliteVector[i].loadTLE();
-            satelliteVector[i].getSpherical(tv_sec, lat, lon, rad);
-            return(true);
+            return satelliteVector[i].getSpherical(tv_sec, lat, lon, rad);
         }
     }
 
@@ -102,6 +104,7 @@ readSatelliteFile(const char *line, Planet *planet,
     int symbolSize = 2;
     double spacing = 0.1;
     bool syntaxError = false;
+    bool sawCatalogId = false;
     string timezone;
 
     int thickness = planetProperties->ArcThickness();
@@ -197,7 +200,13 @@ readSatelliteFile(const char *line, Planet *planet,
         case LATLON:
         {
             int id;
-            sscanf(returnString, "%d", &id);
+            if (!parseSatelliteCatalogId(returnString, id))
+            {
+                // Unrecognized options are returned as LATLON by the shared
+                // tokenizer. Legacy marker files ignore stray options.
+                break;
+            }
+            sawCatalogId = true;
             vector<Satellite>::iterator ii = satelliteVector.begin();
             while (ii != satelliteVector.end())
             {
@@ -243,10 +252,9 @@ readSatelliteFile(const char *line, Planet *planet,
             checkLocale(LC_NUMERIC, "");
             break;
         case THICKNESS:
-            sscanf(returnString, "%d", &thickness);
-            if (thickness < 1)
+            if (!readArcThickness(returnString, thickness))
             {
-                xpWarn("thickness must be positive.\n", 
+                xpWarn("thickness must be a positive integer.\n",
                        __FILE__, __LINE__);
                 syntaxError = true;
             }
@@ -266,10 +274,9 @@ readSatelliteFile(const char *line, Planet *planet,
 
             if (syntaxError) break;
 
-            if (!sscanf(++ptr, "%d,%d,%d", &trailStart, &trailEnd,
-                        &trailInterval) == 3)
+            if (!parseTrailWindow(ptr + 1, 1000000, 1, trailStart, trailEnd, trailInterval))
             {
-                xpWarn("Need four values for trail{}!\n", 
+                xpWarn("trail{} requires a type, an ordered start and end, and a positive interval, within supported trail limits.\n",
                        __FILE__, __LINE__);
                 syntaxError = true;
             }
@@ -291,7 +298,6 @@ readSatelliteFile(const char *line, Planet *planet,
                     syntaxError = true;
                     break;
                 }
-                if (trailInterval < 1) trailInterval = 1;
             }
         }
         break;
@@ -314,7 +320,6 @@ readSatelliteFile(const char *line, Planet *planet,
         }
         break;
         case UNKNOWN:
-            syntaxError = true;
         default:
         case DELIMITER:
             break;
@@ -347,7 +352,9 @@ readSatelliteFile(const char *line, Planet *planet,
     if (satellite == NULL) 
     {
         ostringstream errStr;
-        errStr << "No satellite found for  \"" << line << "\"" << endl;
+        errStr << (sawCatalogId ? "No satellite found for "
+                               : "Satellite row has no valid catalog ID: ")
+               << '\"' << line << '\"' << endl;
         xpWarn(errStr.str(), __FILE__, __LINE__);
         return;
     }
@@ -369,7 +376,7 @@ readSatelliteFile(const char *line, Planet *planet,
     }
 
     double lat, lon, rad;
-    satellite->getSpherical(startTime, lat, lon, rad);
+    if (!satellite->getSpherical(startTime, lat, lon, rad)) return;
 
     if (outputFile.is_open() && endTime > startTime)
     {
@@ -410,7 +417,7 @@ readSatelliteFile(const char *line, Planet *planet,
         const double prevLon = lon;
         double prevRad = rad;
 
-        satellite->getSpherical(t, lat, lon, rad);
+        if (!satellite->getSpherical(t, lat, lon, rad)) break;
 
 	if (trailType == ORBIT){
 	  // convert lon/lat/rad to inertial XYZ, then to lon/lat/rad at
@@ -461,7 +468,7 @@ readSatelliteFile(const char *line, Planet *planet,
         outputFile.close();
     }
 
-    satellite->getSpherical(options->TVSec(), lat, lon, rad);
+    if (!satellite->getSpherical(options->TVSec(), lat, lon, rad)) return;
     if (trailType == GROUND) rad = 1;
 
     double X, Y, Z;
@@ -513,57 +520,123 @@ readSatelliteFile(const char *line, Planet *planet,
     }
 }
 
+bool
+readSatelliteOrbitFile(const string &name, vector<Satellite> &satellites)
+{
+    string orbitFile;
+    if (!findCompanionFile(name, "satellites", {".tle", ".omm.csv"}, orbitFile))
+    {
+        const string message = "Can't load satellite orbit file " + name + ".tle or "
+                               + name + ".omm.csv.\n";
+        if (SceneValidation::active()) SceneValidation::requiredResourceError(message);
+        else xpWarn(message, __FILE__, __LINE__);
+        return false;
+    }
+
+    const bool csv = orbitFile.compare(orbitFile.size() - 4, 4, ".csv") == 0;
+    SceneValidation::satelliteOrbitSource(name, orbitFile, csv ? "OMM CSV" : "TLE");
+    ifstream inFile(orbitFile.c_str());
+    if (csv)
+    {
+        vector<omm::Record> records;
+        vector<omm::Diagnostic> diagnostics;
+        omm::readCsv(inFile, records, diagnostics);
+        for (const auto &d : diagnostics)
+        {
+            SceneValidation::Location location(orbitFile, d.line);
+            ostringstream warning;
+            if (!SceneValidation::active()) warning << orbitFile << ':' << d.line << ": ";
+            warning << d.message << '\n';
+            xpWarn(warning.str(), __FILE__, __LINE__);
+        }
+        if (records.empty() && SceneValidation::active())
+        {
+            SceneValidation::Location location(orbitFile);
+            SceneValidation::requiredResourceError("No usable OMM orbital records found.");
+        }
+        for (const auto &entry : records)
+            satellites.emplace_back(entry.elements, entry.name, orbitFile);
+        return !records.empty();
+    }
+
+    const auto start = satellites.size();
+    char lines[3][80] = {};
+    char line[80] = {};
+    size_t number = 0, firstLine = 0;
+    bool haveFirst = false;
+    const auto badTle = [&](size_t lineNumber, const char *message)
+    {
+        SceneValidation::Location location(orbitFile, lineNumber);
+        ostringstream error;
+        if (!SceneValidation::active()) error << orbitFile << ':' << lineNumber << ": ";
+        error << message << '\n';
+        xpWarn(error.str(), __FILE__, __LINE__);
+    };
+    for (;;)
+    {
+        SceneValidation::Location location(orbitFile, number + 1);
+        const auto status = readBoundedRecord(inFile, line, sizeof(line), orbitFile, number);
+        if (status == RecordStatus::End) break;
+        if (status == RecordStatus::Invalid)
+        {
+            haveFirst = false;
+            lines[0][0] = '\0';
+            continue;
+        }
+        if (line[0] == '1' && line[1] == ' ')
+        {
+            if (haveFirst)
+            {
+                badTle(firstLine, "Incomplete TLE record");
+                lines[0][0] = '\0';
+            }
+            memcpy(lines[1], line, sizeof(line));
+            haveFirst = true;
+            firstLine = number;
+            continue;
+        }
+        if (line[0] != '2' || line[1] != ' ')
+        {
+            if (haveFirst) badTle(firstLine, "Incomplete TLE record");
+            haveFirst = false;
+            memcpy(lines[0], line, sizeof(line));
+            continue;
+        }
+        if (!haveFirst)
+        {
+            badTle(number, "Unpaired TLE line 2");
+            continue;
+        }
+        memcpy(lines[2], line, sizeof(line));
+        haveFirst = false;
+        Satellite sat(lines);
+        lines[0][0] = '\0';
+
+        if (!sat.isGoodData())
+        {
+            badTle(firstLine, "Bad TLE data");
+            continue;
+        }
+        satellites.push_back(sat);
+    }
+    if (haveFirst) badTle(firstLine, "Incomplete final TLE record");
+    if (satellites.size() == start)
+    {
+        const string message = "No usable TLE orbital records found.\n";
+        const SceneValidation::Location location(orbitFile);
+        if (SceneValidation::active()) SceneValidation::requiredResourceError(message);
+        else xpWarn(orbitFile + ": " + message, __FILE__, __LINE__);
+        return false;
+    }
+    return true;
+}
+
 void
 loadSatelliteVector(PlanetProperties *planetProperties)
 {
-    vector<string> satfiles = planetProperties->SatelliteFiles();
-    vector<string>::iterator ii = satfiles.begin();
-
     satelliteVector.clear();
-
-    while (ii != satfiles.end()) 
-    {
-        string tleFile = *ii + ".tle";
-
-        const bool foundFile = findFile(tleFile, "satellites");
-        if (foundFile)
-        {
-            ifstream inFile(tleFile.c_str());
-            char lines[3][80];
-            while (inFile.getline(lines[0], 80))
-            {
-                if ((!inFile.getline(lines[1], 80)) 
-                    || (!inFile.getline(lines[2], 80)))
-                {
-                    ostringstream errStr;
-                    errStr << "Malformed TLE file (" << tleFile << ")?\n";
-                    xpWarn(errStr.str(), __FILE__, __LINE__);
-                    break;
-                }
-                
-                Satellite sat(lines);
-                
-                if (!sat.isGoodData()) 
-                {
-                    ostringstream errStr;
-                    errStr << "Bad TLE data in " << tleFile << endl;
-                    xpWarn(errStr.str(), __FILE__, __LINE__);
-                    continue;
-                }
-                
-                satelliteVector.push_back(sat);
-            }
-            
-            inFile.close();
-        }
-        else
-        {
-            ostringstream errStr;
-            errStr << "Can't load satellite TLE file " << tleFile << endl;
-            xpWarn(errStr.str(), __FILE__, __LINE__);
-        }
-        ii++;
-    }
+    for (const auto &name : planetProperties->SatelliteFiles())
+        readSatelliteOrbitFile(name, satelliteVector);
 }
 
 void
@@ -584,7 +657,8 @@ addSatellites(PlanetProperties *planetProperties, Planet *planet,
         {
             ifstream inFile(satFile.c_str());
             char *line = new char[MAX_LINE_LENGTH];
-            while (inFile.getline (line, MAX_LINE_LENGTH, '\n'))
+            size_t number = 0;
+            while (nextAnnotationRecord(inFile, line, MAX_LINE_LENGTH, satFile, number))
                 readSatelliteFile(line, planet, view, projection,
                                   planetProperties, annotationMap);
             

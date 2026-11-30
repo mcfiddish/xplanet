@@ -19,6 +19,7 @@ using namespace std;
 #include "Options.h"
 #include "PlanetProperties.h"
 #include "readOriginFile.h"
+#include "SceneValidation.h"
 #include "setPositions.h"
 #include "xpUtil.h"
 
@@ -33,13 +34,13 @@ extern void
 drawMultipleBodies(DisplayBase *display, Planet *target,
                    const double upX, const double upY, const double upZ, 
                    map<double, Planet *> &planetsFromSunMap,
-                   PlanetProperties *planetProperties[]);
+                   PlanetProperties *planetProperties[], string &unreadableMap);
 
 extern void
 drawProjection(DisplayBase *display, Planet *target,
                const double upX, const double upY, const double upZ, 
                map<double, Planet *> &planetsFromSunMap,
-               PlanetProperties *planetProperties);
+               PlanetProperties *planetProperties, string &unreadableMap);
 
 extern void
 readConfigFile(string configFile, PlanetProperties *planetProperties[]);
@@ -74,6 +75,10 @@ main(int argc, char **argv)
     }
 
     Options *options = Options::getInstance();
+    // This is a mode selector, not a scene option or an option's argument.
+    if (argc > 1 && (strcmp(argv[1], "-validate") == 0
+                    || strcmp(argv[1], "--validate") == 0))
+        return SceneValidation::run(*options, argc, argv);
     options->parseArgs(argc, argv);
 
     if (options->Fork())
@@ -129,7 +134,7 @@ main(int argc, char **argv)
     vector<LBRPoint> originVector;
     if (origin_file) 
     {
-        readOriginFile(options->OriginFile(), originVector);
+        readOriginFile(options->OriginFile(), originVector, options->InterpolateOriginFile());
         if (!options->InterpolateOriginFile())
             options->NumTimes(originVector.size());
     }
@@ -141,6 +146,7 @@ main(int argc, char **argv)
                             options->IdleWait());
 
     int times_run = 0;
+    int result = EXIT_SUCCESS;
 
     while (1)
     {
@@ -204,30 +210,44 @@ main(int argc, char **argv)
 
         // Initialize display device
         DisplayBase *display = getDisplay(times_run);
+        string unreadableMap;
 
         if (options->ProjectionMode() == MULTIPLE)
         {
             drawMultipleBodies(display, target, 
                                upX, upY, upZ, 
                                planetsFromSunMap,
-                               planetProperties);
+                               planetProperties, unreadableMap);
         }
         else
         {
             drawProjection(display, target, 
                            upX, upY, upZ, 
                            planetsFromSunMap,
-                           planetProperties[target->Index()]);
+                           planetProperties[target->Index()], unreadableMap);
         }
 
-        display->renderImage(planetProperties);
+        if (unreadableMap.empty()) display->renderImage(planetProperties);
+        const bool framePublished = unreadableMap.empty() && display->framePublished();
         delete display;
 
         destroyPlanetMap();
 
-        times_run++;
+        if (!framePublished)
+        {
+            if (!unreadableMap.empty())
+                xpWarn("Cannot read map " + unreadableMap + "; frame not published.\n",
+                       __FILE__, __LINE__);
+            if (options->NumTimes() > 0 || origin_file)
+            {
+                result = EXIT_FAILURE;
+                break;
+            }
+        }
+        else
+            ++times_run;
 
-        if (!options->PostCommand().empty())
+        if (framePublished && !options->PostCommand().empty())
         {
             if (system(options->PostCommand().c_str()) != 0)
             {
@@ -272,5 +292,5 @@ main(int argc, char **argv)
 
     cleanUpEphemeris();
 
-    return(EXIT_SUCCESS);
+    return result;
 }
