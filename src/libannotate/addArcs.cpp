@@ -153,10 +153,9 @@ readArcFile(const char *line, Planet *planet,
             checkLocale(LC_NUMERIC, "");
             break;
         case THICKNESS:
-            sscanf(returnString, "%d", &thickness);
-            if (thickness < 1)
+            if (!readArcThickness(returnString, thickness))
             {
-                xpWarn("thickness must be positive.\n", 
+                xpWarn("thickness must be a positive integer.\n",
                        __FILE__, __LINE__);
                 syntaxError = true;
             }
@@ -258,7 +257,8 @@ addArcs(PlanetProperties *planetProperties, Planet *planet,
         {
             ifstream inFile(arcFile.c_str());
             char *line = new char[MAX_LINE_LENGTH];
-            while (inFile.getline (line, MAX_LINE_LENGTH, '\n'))
+            size_t number = 0;
+            while (nextAnnotationRecord(inFile, line, MAX_LINE_LENGTH, arcFile, number))
                 readArcFile(line, planet, view, projection,
                             planetProperties, annotationMap);
             
@@ -292,7 +292,8 @@ addArcs(View *view, multimap<double, Annotation *> &annotationMap)
         {
             ifstream inFile(arcFile.c_str());
             char *line = new char[256];
-            while (inFile.getline (line, 256, '\n'))
+            size_t number = 0;
+            while (nextAnnotationRecord(inFile, line, 256, arcFile, number))
                 readArcFile(line, NULL, view, NULL, NULL, annotationMap);
 
             inFile.close();

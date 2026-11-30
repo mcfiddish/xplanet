@@ -14,8 +14,12 @@ AM_LDFLAGS = @xplanet_LDFLAGS@
 xplanet_SOURCES = \
 	Map.cpp			\
 	Map.h			\
+	MapReduction.h		\
+	OrbitMath.h		\
 	Options.cpp		\
 	Options.h		\
+	Omm.h			\
+	Omm.cpp			\
 	PlanetProperties.h	\
 	PlanetProperties.cpp	\
 	Ring.cpp		\
