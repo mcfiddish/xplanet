@@ -30,7 +30,7 @@ void
 drawProjection(DisplayBase *display, Planet *target,
                const double upX, const double upY, const double upZ, 
                map<double, Planet *> &planetsFromSunMap,
-               PlanetProperties *planetProperties)
+               PlanetProperties *planetProperties, string &unreadableMap)
 {
     const int height = display->Height();
     const int width = display->Width();
@@ -75,9 +75,9 @@ drawProjection(DisplayBase *display, Planet *target,
                   options->Latitude(), options->Longitude(), 
                   width, height, options->Radius() * height,
                   target, ring, planetsFromSunMap,
-                  planetProperties);
+                  planetProperties, unreadableMap);
 
-    if (!options->OutputMapRect().empty())
+    if (unreadableMap.empty() && !options->OutputMapRect().empty())
     {
         if (!m->Write(options->OutputMapRect().c_str()))
         {
@@ -212,12 +212,12 @@ drawProjection(DisplayBase *display, Planet *target,
 
     if (planetProperties->Grid())
     {
-        const double grid1 = planetProperties->Grid1();
-        const double grid2 = planetProperties->Grid2();
+        double majorStep, minorStep;
+        planetProperties->GridSteps(majorStep, minorStep);
         const unsigned char *color = planetProperties->GridColor();
-        for (double lat = -M_PI_2; lat <= M_PI_2; lat += M_PI_2/grid1)
+        for (double lat = -M_PI_2; lat <= M_PI_2; lat += majorStep)
         {
-            for (double lon = -M_PI; lon <= M_PI; lon += M_PI_2/(grid1 * grid2))
+            for (double lon = -M_PI; lon <= M_PI; lon += minorStep)
             {
                 double X, Y, Z;
                 if (sphericalToPixel(lat, lon, 1, X, Y, Z, target, 
@@ -226,9 +226,9 @@ drawProjection(DisplayBase *display, Planet *target,
             }
         }
 
-        for (double lat = -M_PI_2; lat <= M_PI_2; lat += M_PI_2/(grid1 * grid2))
+        for (double lat = -M_PI_2; lat <= M_PI_2; lat += minorStep)
         {
-            for (double lon = -M_PI; lon <= M_PI; lon += M_PI_2/grid1)
+            for (double lon = -M_PI; lon <= M_PI; lon += majorStep)
             {
                 double X, Y, Z;
                 if (sphericalToPixel(lat, lon, 1, X, Y, Z, target, 
