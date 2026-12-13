@@ -47,7 +47,7 @@ void
 drawMultipleBodies(DisplayBase *display, Planet *target, 
                    const double upX, const double upY, const double upZ, 
                    map<double, Planet *> &planetsFromSunMap,
-                   PlanetProperties *planetProperties[])
+                   PlanetProperties *planetProperties[], string &unreadableMap)
 {
     Options *options = Options::getInstance();
 
@@ -415,9 +415,9 @@ drawMultipleBodies(DisplayBase *display, Planet *target,
         Map *m = NULL;
         m = createMap(sLat, sLon, oLat, oLon, width, height, pR,
                       current_planet, ring, planetsFromSunMap,
-                      currentProperties);
+                      currentProperties, unreadableMap);
 
-        if (!options->OutputMapRect().empty())
+        if (unreadableMap.empty() && !options->OutputMapRect().empty())
         {
             if (current_planet->Index() == options->Target())
             {
@@ -450,14 +450,14 @@ drawMultipleBodies(DisplayBase *display, Planet *target,
         // Draw the grid
         if (currentProperties->Grid())
         {
-            const double grid1 = currentProperties->Grid1();
-            const double grid2 = currentProperties->Grid2();
+            double majorStep, minorStep;
+            currentProperties->GridSteps(majorStep, minorStep);
             const unsigned char *color = currentProperties->GridColor();
-            for (double lat = -M_PI_2; lat <= M_PI_2; lat += M_PI_2/grid1)
+            for (double lat = -M_PI_2; lat <= M_PI_2; lat += majorStep)
             {
                 const double radius = current_planet->Radius(lat);
 
-                for (double lon = -M_PI; lon <= M_PI; lon += M_PI_2/(grid1 * grid2))
+                for (double lon = -M_PI; lon <= M_PI; lon += minorStep)
                 {
                     double X, Y, Z;
                     sphericalToPixel(lat, lon, 
@@ -467,11 +467,11 @@ drawMultipleBodies(DisplayBase *display, Planet *target,
                 }
             }
                 
-            for (double lat = -M_PI_2; lat <= M_PI_2; lat += M_PI_2/(grid1 * grid2))
+            for (double lat = -M_PI_2; lat <= M_PI_2; lat += minorStep)
             {
                 const double radius = current_planet->Radius(lat);
 
-                for (double lon = -M_PI; lon <= M_PI; lon += M_PI_2/grid1)
+                for (double lon = -M_PI; lon <= M_PI; lon += majorStep)
                 {
                     double X, Y, Z;
                     sphericalToPixel(lat, lon, 

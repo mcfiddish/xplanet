@@ -38,8 +38,9 @@ typedef struct
     elset,  /* Element Set       */
     revnum; /* Revolution Number */
   char
-    sat_name[25], /* Satellite name string    */
+    sat_name[26], /* Satellite name string    */
     idesg[9];     /* International Designator */
+  double epoch_julian; /* Full UTC epoch for OMM; zero for legacy TLE. */
 } tle_t; 
 
 /* Geodetic position structure */
