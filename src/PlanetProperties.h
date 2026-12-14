@@ -42,15 +42,15 @@ class PlanetProperties
     const unsigned char * Color() const { return(color_); };
     void Color(unsigned char color[3]) { memcpy(color_, color, 3); };
 
-    void DayMap(const std::string &dayMap) { dayMap_ = dayMap; };
+    void DayMap(const std::string &dayMap) { dayMap_ = dayMap; dayMapExplicit_ = true; };
     const std::string & DayMap() const           { return(dayMap_); };
+    bool DayMapExplicit() const { return dayMapExplicit_; };
 
     void Grid(const bool g) { grid_ = g; };
     bool Grid() const { return(grid_); };
     void Grid1(const int g) { grid1_ = g; };
-    int Grid1() const { return(grid1_); };
     void Grid2(const int g) { grid2_ = g; };
-    int Grid2() const { return(grid2_); };
+    void GridSteps(double &majorStep, double &minorStep) const;
     const unsigned char * GridColor() const { return(gridColor_); };
     void GridColor(unsigned char color[3]) { memcpy(gridColor_, color, 3); };
 
@@ -171,6 +171,7 @@ class PlanetProperties
     unsigned char color_[3];
 
     std::string dayMap_;
+    bool dayMapExplicit_;
 
     double delOrbit_;
     bool drawOrbit_;
