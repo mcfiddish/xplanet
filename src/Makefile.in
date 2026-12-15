@@ -323,6 +323,9 @@ RANLIB = @RANLIB@
 SET_MAKE = @SET_MAKE@
 SHELL = @SHELL@
 STRIP = @STRIP@
+SWIFTC = @SWIFTC@
+SWIFTFLAGS = @SWIFTFLAGS@
+SWIFT_TARGET = @SWIFT_TARGET@
 VERSION = @VERSION@
 XMKMF = @XMKMF@
 XSS_LIBS = @XSS_LIBS@
@@ -455,6 +458,7 @@ xplanet_LDADD = libannotate/libannotate.a		\
 		@XSS_LIBS@ @FREETYPE_LIBS@ @AQUA_LIBS@ 	\
 		@LIBICONV@ @LIBCHARSET@
 
+EXTRA_DIST = XplanetDesktop.swift
 all: all-recursive
 
 .SUFFIXES:
@@ -760,7 +764,7 @@ distdir-am: $(DISTFILES)
 	done
 check-am: all-am
 check: check-recursive
-all-am: Makefile $(PROGRAMS)
+all-am: Makefile $(PROGRAMS) all-local
 installdirs: installdirs-recursive
 installdirs-am:
 	for dir in "$(DESTDIR)$(bindir)"; do \
@@ -798,7 +802,7 @@ maintainer-clean-generic:
 	@echo "it deletes files that may require special tools to rebuild."
 clean: clean-recursive
 
-clean-am: clean-binPROGRAMS clean-generic mostlyclean-am
+clean-am: clean-binPROGRAMS clean-generic clean-local mostlyclean-am
 
 distclean: distclean-recursive
 		-rm -f ./$(DEPDIR)/Map.Po
@@ -849,7 +853,7 @@ install-dvi: install-dvi-recursive
 
 install-dvi-am:
 
-install-exec-am: install-binPROGRAMS
+install-exec-am: install-binPROGRAMS install-exec-local
 
 install-html: install-html-recursive
 
@@ -913,27 +917,42 @@ ps: ps-recursive
 
 ps-am:
 
-uninstall-am: uninstall-binPROGRAMS
+uninstall-am: uninstall-binPROGRAMS uninstall-local
 
 .MAKE: $(am__recursive_targets) install-am install-strip
 
-.PHONY: $(am__recursive_targets) CTAGS GTAGS TAGS all all-am \
+.PHONY: $(am__recursive_targets) CTAGS GTAGS TAGS all all-am all-local \
 	am--depfiles check check-am clean clean-binPROGRAMS \
-	clean-generic cscopelist-am ctags ctags-am distclean \
-	distclean-compile distclean-generic distclean-tags distdir dvi \
-	dvi-am html html-am info info-am install install-am \
-	install-binPROGRAMS install-data install-data-am install-dvi \
-	install-dvi-am install-exec install-exec-am install-html \
-	install-html-am install-info install-info-am install-man \
-	install-pdf install-pdf-am install-ps install-ps-am \
-	install-strip installcheck installcheck-am installdirs \
-	installdirs-am maintainer-clean maintainer-clean-generic \
-	mostlyclean mostlyclean-compile mostlyclean-generic pdf pdf-am \
-	ps ps-am tags tags-am uninstall uninstall-am \
-	uninstall-binPROGRAMS
+	clean-generic clean-local cscopelist-am ctags ctags-am \
+	distclean distclean-compile distclean-generic distclean-tags \
+	distdir dvi dvi-am html html-am info info-am install \
+	install-am install-binPROGRAMS install-data install-data-am \
+	install-dvi install-dvi-am install-exec install-exec-am \
+	install-exec-local install-html install-html-am install-info \
+	install-info-am install-man install-pdf install-pdf-am \
+	install-ps install-ps-am install-strip installcheck \
+	installcheck-am installdirs installdirs-am maintainer-clean \
+	maintainer-clean-generic mostlyclean mostlyclean-compile \
+	mostlyclean-generic pdf pdf-am ps ps-am tags tags-am uninstall \
+	uninstall-am uninstall-binPROGRAMS uninstall-local
 
 .PRECIOUS: Makefile
 
+
+@HAVE_DESKTOP_LAYER_TRUE@all-local: xplanet-desktop
+@HAVE_DESKTOP_LAYER_TRUE@install-exec-local: xplanet-desktop
+@HAVE_DESKTOP_LAYER_TRUE@	$(MKDIR_P) "$(DESTDIR)$(bindir)"
+@HAVE_DESKTOP_LAYER_TRUE@	$(INSTALL_PROGRAM) xplanet-desktop "$(DESTDIR)$(bindir)/xplanet-desktop"
+@HAVE_DESKTOP_LAYER_TRUE@uninstall-local:
+@HAVE_DESKTOP_LAYER_TRUE@	rm -f "$(DESTDIR)$(bindir)/xplanet-desktop"
+@HAVE_DESKTOP_LAYER_TRUE@clean-local:
+@HAVE_DESKTOP_LAYER_TRUE@	rm -rf xplanet-desktop .swift-module-cache
+@HAVE_DESKTOP_LAYER_TRUE@xplanet-desktop: $(srcdir)/XplanetDesktop.swift Makefile
+@HAVE_DESKTOP_LAYER_TRUE@	"$(SWIFTC)" -target "$(SWIFT_TARGET)" $(SWIFTFLAGS) -module-cache-path .swift-module-cache -O "$(srcdir)/XplanetDesktop.swift" -o "$@"
+@HAVE_DESKTOP_LAYER_FALSE@all-local:
+@HAVE_DESKTOP_LAYER_FALSE@install-exec-local:
+@HAVE_DESKTOP_LAYER_FALSE@uninstall-local:
+@HAVE_DESKTOP_LAYER_FALSE@clean-local:
 
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.
