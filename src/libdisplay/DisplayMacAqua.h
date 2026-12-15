@@ -10,8 +10,10 @@ class DisplayMacAqua : public DisplayBase
     virtual ~DisplayMacAqua();
 
     void renderImage(PlanetProperties *planetProperties[]);
+    bool WallpaperPublishSucceeded() const { return published_; }
 
  private:
+    bool published_;
 };
 
 #endif

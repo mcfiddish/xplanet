@@ -78,6 +78,21 @@ main(int argc, char **argv)
 
     if (options->Fork())
     {
+#ifdef HAVE_AQUA
+        // An X11 window can use -fork; never run the AppKit publisher
+        // from a forked child. The Aqua implementation checks again
+        // if a mixed build falls back after failing to open X11.
+        if (!options->FinderWallpaper()
+#ifdef HAVE_LIBX11
+            && options->DisplayMode() == ROOT
+#else
+            && options->DisplayMode() != OUTPUT
+#endif
+            && options->RayleighFile().empty())
+            xpExit("AppKit wallpaper does not support -fork. "
+                   "Run in the foreground or use the Finder backend.\n",
+                   __FILE__, __LINE__);
+#endif
         pid_t pid = fork();
         switch (pid)
         {
@@ -141,6 +156,7 @@ main(int argc, char **argv)
                             options->IdleWait());
 
     int times_run = 0;
+    int result = EXIT_SUCCESS;
 
     while (1)
     {
@@ -221,13 +237,20 @@ main(int argc, char **argv)
         }
 
         display->renderImage(planetProperties);
+        const bool published = display->WallpaperPublishSucceeded();
         delete display;
 
         destroyPlanetMap();
 
-        times_run++;
+        if (published)
+            ++times_run;
+        else if (options->NumTimes() > 0 || (origin_file && !options->InterpolateOriginFile()))
+        {
+            result = EXIT_FAILURE;
+            break;
+        }
 
-        if (!options->PostCommand().empty())
+        if (published && !options->PostCommand().empty())
         {
             if (system(options->PostCommand().c_str()) != 0)
             {
@@ -272,5 +295,5 @@ main(int argc, char **argv)
 
     cleanUpEphemeris();
 
-    return(EXIT_SUCCESS);
+    return result;
 }

@@ -125,6 +125,7 @@ Options::Options() :
     rayleighFile_(""),
     rotate_(0),
     rotate0_(0),
+    finderWallpaper_(true),
     saveDesktopFile_(false),
     separationDist_(0), 
     separationTarget_(UNKNOWN_BODY), 
@@ -269,7 +270,10 @@ Options::parseArgs(int argc, char **argv)
             {"verbosity",      required_argument, NULL, VERBOSITY},
             {"version",        no_argument,       NULL, VERSIONNUMBER},
             {"vroot",          no_argument,       NULL, VROOT},
+            // Preserve the old abbreviation of -wait.
+            {"wa",             required_argument, NULL, WAIT},
             {"wait",           required_argument, NULL, WAIT},
+            {"wallpaper_backend", required_argument, NULL, WALLPAPER_BACKEND},
             {"window",         no_argument,       NULL, WINDOW},
             {"window-id",      required_argument, NULL, XWINID},
             {"window_title",   required_argument, NULL, WINDOWTITLE},
@@ -778,6 +782,18 @@ Options::parseArgs(int argc, char **argv)
             rotate0_ = fmod(rotate0_, 360.) * deg_to_rad;
             rotate_ = rotate0_;
             break;
+        case WALLPAPER_BACKEND:
+#ifdef HAVE_AQUA
+            if (strcmp(optarg, "finder") == 0)
+                finderWallpaper_ = true;
+            else if (strcmp(optarg, "appkit") == 0)
+                finderWallpaper_ = false;
+            else
+                xpExit("-wallpaper_backend expects appkit or finder.\n", __FILE__, __LINE__);
+#else
+            xpExit("-wallpaper_backend requires a macOS wallpaper build.\n", __FILE__, __LINE__);
+#endif
+            break;
         case SAVE_DESKTOP_FILE:
             saveDesktopFile_ = true;
             break;
@@ -966,6 +982,11 @@ Options::parseArgs(int argc, char **argv)
             while (1)
             {
                 if (long_options[i].name == NULL) break;
+                if (!strcmp(long_options[i].name, "wa"))
+                {
+                    i++;
+                    continue;
+                }
                 printf("-%-20s", long_options[i].name);
                 if (long_options[i].has_arg) cout << " (needs argument)";
                 cout << endl;
