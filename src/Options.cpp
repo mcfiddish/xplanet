@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +42,34 @@ extern "C" {
 extern void
 printVersion();
 
+namespace
+{
+bool boundedGeometryField(const char *&cursor)
+{
+    unsigned int length = 0;
+    while (*cursor >= '0' && *cursor <= '9')
+    {
+        if (++length > 5) return false;
+        ++cursor;
+    }
+    return length != 0;
+}
+
+bool frameGeometry(const char *cursor)
+{
+    if (*cursor == '=') ++cursor;
+    if (!boundedGeometryField(cursor) || *cursor != 'x') return false;
+    ++cursor;
+    if (!boundedGeometryField(cursor)) return false;
+    for (int i = 0; i < 2 && (*cursor == '+' || *cursor == '-'); ++i)
+    {
+        ++cursor;
+        if (!boundedGeometryField(cursor)) return false;
+    }
+    return *cursor == '\0';
+}
+}
+
 Options* Options::instance_ = NULL;
 
 Options*
@@ -56,6 +85,9 @@ Options::~Options()
 }
 
 Options::Options() :
+    framePipe_(NULL),
+    frameWidth_(0),
+    frameHeight_(0),
     arcSpacing_(0.1),
     arcThickness_(1),
     background_(""),
@@ -285,6 +317,27 @@ Options::parseArgs(int argc, char **argv)
     while((this_option = getopt_long_only(argc, argv, "+", long_options, 
                                           &option_index)) >= 0)
     {
+        if (FramePipe())
+        {
+            // A frame request is one render with no output files or hooks.
+            if (this_option == UNKNOWN)
+                xpExit("Unknown option or missing argument for --frame-pipe.\n",
+                       __FILE__, __LINE__);
+            switch (this_option)
+            {
+            case FORK: case OUTPUT: case OUTPUT_MAP_RECT: case OUTPUT_START_INDEX:
+            case SAVE_DESKTOP_FILE: case TRANSPNG: case TRANSPARENT:
+            case PREV_COMMAND: case POST_COMMAND: case NUM_TIMES: case ORIGINFILE:
+            case INTERPOLATE_ORIGIN_FILE: case MAKECLOUDMAPS: case MARKER_BOUNDS:
+            case RAYLEIGH_FILE: case WINDOW: case WINDOWTITLE: case XWINID:
+            case VROOT: case VERSIONNUMBER: case HIBERNATE:
+            case IDLEWAIT: case EPHEMERIS: case WAIT: case XYZFILE:
+                xpExit(string("Option is not available in --frame-pipe: -")
+                       + long_options[option_index].name + ".\n", __FILE__, __LINE__);
+                break;
+            default: break;
+            }
+        }
         switch (this_option)
         {
         case ARC_FILE:
@@ -400,10 +453,20 @@ Options::parseArgs(int argc, char **argv)
             break;
         case GEOMETRY:
         {
+            if (FramePipe())
+            {
+                if (!frameGeometry(optarg))
+                    xpExit("Invalid -geometry for --frame-pipe.\n", __FILE__, __LINE__);
+                windowX_ = 0;
+                windowY_ = 0;
+            }
             geometryMask_ = XParseGeometry(optarg, &windowX_, &windowY_, 
                                            &width, &height);
             geometrySelected_ = ((geometryMask_ & WidthValue) 
                                  && (geometryMask_ & HeightValue));
+            if (FramePipe() && (!geometrySelected_ || width == 0 || height == 0))
+                xpExit("Desktop frame geometry must specify positive dimensions.\n",
+                       __FILE__, __LINE__);
         }
         break;
         case GLARE:
@@ -906,6 +969,15 @@ Options::parseArgs(int argc, char **argv)
         }
         break;
         case TIMEWARP:
+            if (FramePipe())
+            {
+                char *end = NULL;
+                errno = 0;
+                const double factor = strtod(optarg, &end);
+                if (errno != 0 || end == optarg || *end != '\0' || factor != 0.0)
+                    xpExit("Only -timewarp 0 is available in --frame-pipe.\n",
+                           __FILE__, __LINE__);
+            }
             sscanf(optarg, "%lf", &timewarp);
             useCurrentTime_ = false;
             break;
