@@ -622,7 +622,9 @@ Options::parseArgs(int argc, char **argv)
             // fall through to OUTPUT block
         case OUTPUT:
             outputBase_ = optarg;
-            if (outputBase_.find('.') == string::npos)
+            if (outputBasenameStart(outputBase_) == outputBase_.size())
+                xpExit("Expected an image filename for -output.\n", __FILE__, __LINE__);
+            if (outputBase_.find('.', outputBasenameStart(outputBase_)) == string::npos)
             {
                 outputExt_ = defaultMapExt;
             }
@@ -639,8 +641,10 @@ Options::parseArgs(int argc, char **argv)
         case OUTPUT_MAP_RECT:
         {
             string base = optarg;
+            if (outputBasenameStart(base) == base.size())
+                xpExit("Expected an image filename for -output_map.\n", __FILE__, __LINE__);
             string ext = defaultMapExt;
-            if (base.find('.') != string::npos)
+            if (base.find('.', outputBasenameStart(base)) != string::npos)
             {
                 ext.assign(base, base.rfind('.'), base.size());
                 base.assign(base, 0, base.rfind('.'));
@@ -925,6 +929,7 @@ Options::parseArgs(int argc, char **argv)
             break;
         case VERSIONNUMBER:
             printVersion();
+            cout << "TLE catalog IDs: Alpha-5" << endl;
             exit(EXIT_SUCCESS);
             break;
         case VROOT:

@@ -47,7 +47,7 @@ void
 drawMultipleBodies(DisplayBase *display, Planet *target, 
                    const double upX, const double upY, const double upZ, 
                    map<double, Planet *> &planetsFromSunMap,
-                   PlanetProperties *planetProperties[])
+                   PlanetProperties *planetProperties[], string &unreadableMap, bool &outputMapFailed)
 {
     Options *options = Options::getInstance();
 
@@ -415,15 +415,16 @@ drawMultipleBodies(DisplayBase *display, Planet *target,
         Map *m = NULL;
         m = createMap(sLat, sLon, oLat, oLon, width, height, pR,
                       current_planet, ring, planetsFromSunMap,
-                      currentProperties);
+                      currentProperties, unreadableMap);
 
-        if (!options->OutputMapRect().empty())
+        if (unreadableMap.empty() && !options->OutputMapRect().empty())
         {
             if (current_planet->Index() == options->Target())
             {
                 
                 if (!m->Write(options->OutputMapRect().c_str()))
                 {
+                    outputMapFailed = true;
                     ostringstream errStr;
                     errStr << "Can't create " << options->OutputMapRect() 
                            << "\n";

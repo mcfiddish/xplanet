@@ -19,84 +19,77 @@
 ****************************************************************************/
 
 #include <stdio.h>
+#include <setjmp.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pnm.h>
 
-int
-read_pnm(const char *filename, int *width, int *height, char **rgb)
+#define MAX_READ_DIMENSION 21600
+
+struct pnm_input
 {
-    FILE *infile = fopen(filename, "rb");
+    xel *row;
+    unsigned char *pixels;
+};
 
-    xelval maxvalP;
-    int formatP;
-
-    xel **imagearray;
-
-    int argcP = 1;
-    char **argv;
-
-    int i, j, ipos = 0;
-
-    argv = malloc(sizeof(char **));
-    if (argv == NULL)
+static int
+decode_pnm(FILE *file, struct pnm_input *input, int *width, int *height)
+{
+    jmp_buf jump;
+    int w, h, format, x, y;
+    xelval maxval;
+    size_t area;
+    if (setjmp(jump)) return 0;
+    pm_setjmpbuf(&jump);
+    pnm_readpnminit(file, &w, &h, &maxval, &format);
+    if (w <= 0 || h <= 0 || w > MAX_READ_DIMENSION || h > MAX_READ_DIMENSION
+        || maxval == 0)
+        return 0;
+    area = (size_t) w * h;
+    input->row = malloc((size_t) w * sizeof(*input->row));
+    input->pixels = malloc(3 * area);
+    if (input->row == NULL || input->pixels == NULL) return 0;
+    for (y = 0; y < h; ++y)
     {
-        fprintf(stderr, "Can't allocate memory in read_pnm().\n");
-        return(0);
-    }
-
-    argv[0] = malloc(10);
-    if (argv[0] == NULL)
-    {
-        fprintf(stderr, "Can't allocate memory in read_pnm().\n");
-        return(0);
-    }
-
-    strcpy(argv[0], "loadimage");
-
-    pnm_init(&argcP, argv);
-
-    imagearray = pnm_readpnm(infile, width, height, &maxvalP, &formatP);
-
-    rgb[0] = malloc(3 * *width * *height);
-    if (rgb[0] == NULL)
-    {
-        fprintf(stderr, "Can't allocate memory for PNM file.\n");
-        return(0);
-    }
-
-    switch (PNM_FORMAT_TYPE(formatP))
-    {
-    case PPM_TYPE:
-        for (j = 0; j < *height; j++)
-            for (i = 0; i < *width; i++)
+        pnm_readpnmrow(file, input->row, w, maxval, format);
+        for (x = 0; x < w; ++x)
+        {
+            unsigned char *out = input->pixels + 3 * ((size_t) y * w + x);
+            const xel pixel = input->row[x];
+            if (PNM_FORMAT_TYPE(format) == PPM_TYPE)
             {
-                rgb[0][ipos++] = (unsigned char) (PPM_GETR(imagearray[j][i]) 
-                                                  & 0xff); 
-                rgb[0][ipos++] = (unsigned char) (PPM_GETG(imagearray[j][i]) 
-                                                  & 0xff); 
-                rgb[0][ipos++] = (unsigned char) (PPM_GETB(imagearray[j][i]) 
-                                                  & 0xff); 
+                out[0] = (unsigned char) (PPM_GETR(pixel) & 0xff);
+                out[1] = (unsigned char) (PPM_GETG(pixel) & 0xff);
+                out[2] = (unsigned char) (PPM_GETB(pixel) & 0xff);
             }
-        break;
-    case PGM_TYPE:
-    case PBM_TYPE:
-        for (j = 0; j < *height; j++)
-            for (i = 0; i < *width; i++)
-            {
-                memset(rgb[0] + ipos, 
-                       (unsigned char) (PNM_GET1(imagearray[j][i]) & 0xff), 
-                       3);
-                ipos +=3;
-            }
-        break;
-    default:
-        fprintf(stderr, "Unknown magic number for pnm file\n");
-        return(0);
+            else
+                out[0] = out[1] = out[2] = (unsigned char) (PNM_GET1(pixel) & 0xff);
+        }
     }
+    *width = w;
+    *height = h;
+    return 1;
+}
 
-    pnm_freearray(imagearray, *height);
-    return(1);
+int
+read_pnm(const char *filename, int *width, int *height, unsigned char **rgb)
+{
+    static char program[] = "xplanet";
+    char *argv[] = { program, NULL };
+    int argc = 1;
+    struct pnm_input input = { NULL, NULL };
+    FILE *file = fopen(filename, "rb");
+    int ok;
+    if (file == NULL) return 0;
+    pnm_init(&argc, argv);
+    ok = decode_pnm(file, &input, width, height);
+    pm_setjmpbuf(NULL);
+    fclose(file);
+    free(input.row);
+    if (ok) *rgb = input.pixels;
+    else free(input.pixels);
+    return ok;
 }
 
 int
@@ -104,56 +97,33 @@ write_pnm(FILE *outfile, int width, int height, unsigned char *rgb,
           int maxv, int format, int forceplain)
 {
     xelval maxval = maxv;
-    xel **imagearray = pnm_allocarray(width, height);
-    int i, j, ipos;
-    xelval avg;
-
-    switch (format)
+    jmp_buf jump;
+    xel *row = calloc(width, sizeof(*row));
+    if (row == NULL) return 0;
+    if (setjmp(jump))
     {
-    case PBM_TYPE:
-        for (j = 0; j < height; j++)
-        { 
-            ipos = j * width;
-            for (i = 0; i < width; i++)
-            {
-                avg = (rgb[3 * (ipos + i)] + rgb[3 * (ipos + i) + 1] 
-                       + rgb[3 * (ipos + i) + 2]) / 3;
-                PNM_ASSIGN1(imagearray[j][i], (avg > 127 ? 1 : 0));
-            }
-        }
-        break;
-    case PGM_TYPE:
-        for (j = 0; j < height; j++)
-        { 
-            ipos = j * width;
-            for (i = 0; i < width; i++)
-            {
-                avg = (rgb[3 * (ipos + i)] + rgb[3 * (ipos + i) + 1] 
-                       + rgb[3 * (ipos + i) + 2]) / 3;
-                PNM_ASSIGN1(imagearray[j][i], avg);
-            }
-        }
-        break;
-    case PPM_TYPE:
-        for (j = 0; j < height; j++)
-        { 
-            ipos = j * width;
-            for (i = 0; i < width; i++)
-            {
-                PPM_ASSIGN(imagearray[j][i],
-                           (xelval) rgb[3 * (ipos + i)],
-                           (xelval) rgb[3 * (ipos + i) + 1],
-                           (xelval) rgb[3 * (ipos + i) + 2]);
-            }
-        }
-        break;
-    default:
-        fprintf(stderr, "Unknown pnm format\n");
+        pm_setjmpbuf(NULL);
+        free(row);
+        return 0;
     }
-
-    pnm_writepnm(outfile, imagearray, width, height, maxval, format, 
-                 forceplain);
-
-    pnm_freearray(imagearray, height);
-    return(1);
+    pm_setjmpbuf(&jump);
+    pnm_writepnminit(outfile, width, height, maxval, format, forceplain);
+    for (int i = 0; i < height; ++i)
+    {
+        for (int j = 0; j < width; ++j)
+        {
+            const unsigned char *pixel = rgb + 3 * (i * width + j);
+            const xelval avg = (pixel[0] + pixel[1] + pixel[2]) / 3;
+            if (format == PBM_TYPE)
+                PNM_ASSIGN1(row[j], avg > 127 ? 1 : 0);
+            else if (format == PGM_TYPE)
+                PNM_ASSIGN1(row[j], avg);
+            else
+                PPM_ASSIGN(row[j], pixel[0], pixel[1], pixel[2]);
+        }
+        pnm_writepnmrow(outfile, row, width, maxval, format, forceplain);
+    }
+    pm_setjmpbuf(NULL);
+    free(row);
+    return 1;
 }
